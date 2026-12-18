@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Ancient Sites Atlas</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --ink: #0f0c09;
+    --parchment: #f5ead6;
+    --bronze: #c9a96e;
+    --gold: #e8c547;
+    --charcoal: #1c1610;
+    --muted: #a89878;
+    --glow: rgba(232, 197, 71, 0.55);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'EB Garamond', Georgia, serif;
+    background: var(--ink);
+    color: var(--parchment);
+    overflow: hidden;
+    height: 100vh;
+  }
+  #map { position: absolute; top: 0; left: 0; right: 0; bottom: 140px; }
+  .leaflet-container { background: #1a1510 !important; }
+  .leaflet-tile-pane {
+    filter: brightness(0.75) sepia(0.35) saturate(0.7);
+  }
+  .vignette {
+    position: absolute; inset: 0; pointer-events: none; z-index: 400;
+    background: radial-gradient(ellipse at center, transparent 50%, rgba(15,12,9,0.65) 100%);
+  }
+  /* Custom markers */
+  .pin {
+    width: 14px; height: 14px; background: var(--bronze);
+    transform: rotate(45deg); border: 1.5px solid #f5ead6;
+    box-shadow: 0 0 6px rgba(201,169,110,0.6);
+    position: relative;
+  }
+  .pin.flourish {
+    background: var(--gold);
+    box-shadow: 0 0 12px var(--glow), 0 0 24px var(--glow);
+    animation: pulse 2.2s ease-in-out infinite;
+  }
+  .pin.ruins {
+    background: #6b5b45; border: none; opacity: 0.5; transform: rotate(45deg) scale(0.7);
+    box-shadow: none;
+  }
+  .pin.hidden { display: none; }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 8px var(--glow); }
+    50% { box-shadow: 0 0 18px var(--glow), 0 0 32px var(--glow); }
+  }
+  .site-label {
+    font-family: 'Cinzel', serif; font-size: 10px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: #f5ead6;
+    text-shadow: 0 1px 3px #000, 0 0 6px #000;
+    white-space: nowrap; pointer-events: none;
+    background: rgba(15,12,9,0.7); padding: 1px 5px; border-radius: 2px;
+  }
+  /* Panels */
+  .panel {
+    background: rgba(28, 22, 16, 0.94);
+    border: 1px solid var(--bronze);
+    color: var(--parchment);
+    backdrop-filter: blur(6px);
+    border-radius: 8px;
+  }
+  #sidebar {
+    position: absolute; top: 12px; left: 12px; bottom: 152px;
+    width: 340px; transform: translateX(-110%);
+    transition: transform 0.35s ease; z-index: 1000;
+    overflow-y: auto; padding: 20px 20px 20px 56px;
+  }
+  #sidebar.open { transform: translateX(0); }
+  #hamburger {
+    position: absolute; top: 16px; left: 16px; z-index: 1100;
+    background: var(--charcoal); border: 1px solid var(--bronze);
+    color: var(--gold); padding: 10px 14px; font-size: 18px;
+    cursor: pointer; border-radius: 6px; font-family: 'Cinzel', serif;
+  }
+  #search {
+    width: 100%; padding: 10px 12px; margin-bottom: 14px;
+    background: #2a2218; border: 1px solid var(--bronze); color: var(--parchment);
+    font-family: inherit; border-radius: 6px; font-size: 1rem;
+  }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .chip {
+    padding: 5px 12px; border: 1px solid var(--bronze); border-radius: 20px;
+    background: transparent; color: var(--parchment); cursor: pointer;
+    font-size: 0.8rem; letter-spacing: 0.05em; text-transform: uppercase;
+    font-family: 'Cinzel', serif;
+  }
+  .chip.active { background: var(--bronze); color: var(--ink); }
+  .site-list { list-style: none; }
+  .site-list li {
+    padding: 10px 6px; border-bottom: 1px solid #3a2e20; cursor: pointer;
+    font-size: 1rem; border-radius: 4px;
+  }
+  .site-list li:hover { background: rgba(201,169,110,0.12); }
+  .site-list li .era { font-size: 0.8rem; color: var(--muted); letter-spacing: 0.04em; }
+  /* Detail sheet */
+  #detail {
+    position: absolute; left: 12px; right: 12px; bottom: 140px;
+    height: 0; background: var(--charcoal);
+    border: 1px solid var(--bronze); border-radius: 12px 12px 0 0;
+    z-index: 1200; transition: height 0.4s cubic-bezier(0.4,0,0.2,1);
+    overflow: hidden; display: flex; flex-direction: column;
+    box-shadow: 0 -8px 32px rgba(0,0,0,0.5);
+  }
+  #detail.peek { height: 220px; }
+  #detail.expanded { height: 72vh; bottom: 0; }
+  #detail.peek img { height: 110px; margin-bottom: 6px; }
+  #detail.peek h2 { font-size: 1.3rem; margin-bottom: 2px; }
+  #detail.peek .meta { margin-bottom: 2px; font-size: 0.85rem; }
+  .sheet-handle {
+    height: 32px; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; flex-shrink: 0; background: #221c16;
+  }
+  .sheet-handle::before {
+    content: ''; width: 48px; height: 4px; background: var(--bronze); border-radius: 2px;
+  }
+  #detail-content { padding: 0 20px 20px; overflow-y: auto; flex: 1; }
+  #detail img {
+    width: calc(100% + 40px); margin: 0 -20px 12px; height: 180px;
+    object-fit: cover; object-position: center 30%; display: block;
+  }
+  #detail h2 {
+    font-family: 'Cinzel', serif; color: var(--gold); font-size: 1.6rem;
+    letter-spacing: 0.04em; margin-bottom: 6px;
+  }
+  .meta { font-size: 0.95rem; color: var(--muted); margin-bottom: 8px; letter-spacing: 0.03em; }
+  .why { font-style: italic; color: var(--gold); margin: 10px 0; font-size: 1.05rem; }
+  .links a {
+    display: inline-block; margin-right: 10px; padding: 7px 14px;
+    background: var(--bronze); color: var(--ink); text-decoration: none;
+    border-radius: 6px; font-size: 0.9rem; font-family: 'Cinzel', serif;
+    letter-spacing: 0.05em;
+  }
+  .placeholder {
+    height: 120px; background: #2a2218; display: flex; align-items: center;
+    justify-content: center; color: var(--muted); font-style: italic; margin: 0 -20px 12px;
+  }
+  /* Timeline instrument */
+  #timeline-bar {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 140px;
+    background: rgba(15,12,9,0.96); border-top: 2px solid var(--bronze);
+    z-index: 900; padding: 10px 20px 8px;
+    display: flex; flex-direction: column; font-family: 'EB Garamond', serif;
+  }
+  #year-display {
+    text-align: center; font-family: 'Cinzel', serif; font-size: 1.8rem;
+    color: var(--gold); letter-spacing: 0.12em; margin-bottom: 2px;
+  }
+  #counter {
+    text-align: center; font-size: 0.85rem; color: var(--muted);
+    letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px;
+  }
+  .slider-row { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  #year-slider {
+    flex: 1; -webkit-appearance: none; appearance: none; height: 6px;
+    background: linear-gradient(to right, #3a2e20 0%, #3a2e20 15%, #5a4a38 15%, #5a4a38 100%);
+    border-radius: 3px; outline: none;
+  }
+  #year-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; background: var(--gold);
+    border: 2px solid var(--ink); border-radius: 50%; cursor: pointer;
+    box-shadow: 0 0 8px var(--glow);
+  }
+  #play-btn, #speed-btn {
+    background: var(--bronze); color: var(--ink); border: none; padding: 8px 14px;
+    border-radius: 6px; cursor: pointer; font-family: 'Cinzel', serif;
+    font-size: 0.9rem; letter-spacing: 0.05em;
+  }
+  #ticks {
+    position: relative; height: 18px; margin: 2px 48px 0 48px; font-size: 0.65rem;
+    color: var(--muted); letter-spacing: 0.04em;
+  }
+  .tick {
+    position: absolute; transform: translateX(-50%); top: 0;
+    border-left: 1px solid var(--bronze); height: 8px; padding-top: 8px;
+  }
+  #eras {
+    position: relative; height: 16px; margin: 0 48px; font-size: 0.7rem;
+    color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .era-label {
+    position: absolute; transform: translateX(-50%); white-space: nowrap;
+    font-family: 'Cinzel', serif;
+  }
+  .era-label.highlight { color: var(--gold); }
+  .legend {
+    display: flex; justify-content: center; gap: 18px; font-size: 0.75rem;
+    color: var(--muted); margin-top: 4px; letter-spacing: 0.04em;
+  }
+  .legend span::before {
+    content: ''; display: inline-block; width: 8px; height: 8px;
+    margin-right: 5px; vertical-align: middle; border-radius: 1px;
+  }
+  .legend .flourish::before { background: var(--gold); box-shadow: 0 0 6px var(--glow); }
+  .legend .active::before { background: var(--bronze); }
+  .legend .ruins::before { background: #6b5b45; opacity: 0.6; }
+  @media (max-width: 768px) {
+    #sidebar { width: calc(100% - 24px); top: 8px; bottom: 160px; padding-left: 52px; }
+    #map { bottom: 150px; }
+    #timeline-bar { height: 150px; padding: 8px 10px 6px; }
+    #year-display { font-size: 1.35rem; }
+    #counter { font-size: 0.75rem; margin-bottom: 4px; }
+    .era-label { font-size: 0.62rem; }
+    .era-label.mobile-hide { display: none; }
+    .tick.mobile-hide { color: transparent; }
+    #detail { left: 8px; right: 8px; bottom: 150px; }
+    #detail.expanded { bottom: 0; }
+    .legend { display: none; } /* moved to sidebar on mobile */
+  }
+</style>
+</head>
+<body>
+<button id="hamburger">☰</button>
+<div id="sidebar" class="panel">
+  <h3 id="sidebar-header" style="font-family:'Cinzel',serif; color:var(--gold); letter-spacing:0.08em; margin-bottom:12px; font-size:1.05rem; padding-left:4px;">ANCIENT SITES ATLAS · 61 sites</h3>
+  <input id="search" type="text" placeholder="Search sites…">
+  <div class="filters" id="region-filters"></div>
+  <div class="filters" id="era-filters"></div>
+  <div class="legend" style="margin: 8px 0 12px; justify-content: flex-start; font-size: 0.8rem;">
+    <span class="flourish">Flourishing</span>
+    <span class="active">Active</span>
+    <span class="ruins">Ruins</span>
+  </div>
+  <ul class="site-list" id="site-list"></ul>
+</div>
+<div id="map"></div>
+<div class="vignette"></div>
+<div id="detail">
+  <div class="sheet-handle" id="sheet-handle"></div>
+  <div id="detail-content"></div>
+</div>
+<div id="timeline-bar">
+  <div id="year-display">500 BC</div>
+  <div id="counter">—</div>
+  <div class="slider-row">
+    <button id="play-btn">▶ PLAY</button>
+    <input type="range" id="year-slider" min="0" max="1000" value="450" step="1">
+    <button id="speed-btn">1×</button>
+  </div>
+  <div id="ticks"></div>
+  <div id="eras"></div>
+  <div class="legend">
+    <span class="flourish">Flourishing</span>
+    <span class="active">Active</span>
+    <span class="ruins">Ruins</span>
+  </div>
+</div>
+
+<script>
+const sites = [
+  {name:"Göbekli Tepe", civ:"Pre-Pottery Neolithic", region:"Middle East", era:"Prehistoric", lat:37.2236, lng:38.9225, founded:-9600, flourishStart:-9500, flourishEnd:-8500, abandoned:-8000, summary:"The world's oldest known monumental temple complex, built by hunter-gatherers with massive T-shaped pillars carved with animals.", why:"It challenges the idea that complex religion and architecture only arose after agriculture.", wiki:"Göbekli_Tepe"},
+  {name:"Great Pyramid of Giza", civ:"Old Kingdom Egypt", region:"Africa", era:"Bronze Age", lat:29.9792, lng:31.1342, founded:-2580, flourishStart:-2580, flourishEnd:-2560, abandoned:null, summary:"The largest of the Giza pyramids, built for Pharaoh Khufu and the last surviving Wonder of the Ancient World.", why:"An unmatched feat of engineering that has inspired wonder for over 4,500 years.", wiki:"Great_Pyramid_of_Giza"},
+  {name:"Stonehenge", civ:"Neolithic / Bronze Age Britain", region:"Europe", era:"Prehistoric", lat:51.1789, lng:-1.8262, founded:-3000, flourishStart:-2500, flourishEnd:-2000, abandoned:-1600, summary:"A ring of massive standing stones aligned with the solstices, one of the most famous prehistoric monuments.", why:"It reveals sophisticated astronomical knowledge among Neolithic peoples.", wiki:"Stonehenge"},
+  {name:"Babylon", civ:"Babylonian", region:"Middle East", era:"Bronze Age", lat:32.5363, lng:44.4209, founded:-1894, flourishStart:-1792, flourishEnd:-539, abandoned:-200, summary:"Legendary city of Hammurabi and Nebuchadnezzar, home of the Hanging Gardens and the Ishtar Gate.", why:"It was the political and cultural heart of ancient Mesopotamia for centuries.", wiki:"Babylon"},
+  {name:"Petra", civ:"Nabataean", region:"Middle East", era:"Iron Age/Classical", lat:30.3285, lng:35.4444, founded:-312, flourishStart:-100, flourishEnd:100, abandoned:700, summary:"The rose-red city carved into sandstone cliffs by the Nabataeans, a major caravan trading hub.", why:"Its dramatic architecture and water systems made it a wonder of the ancient world.", wiki:"Petra"},
+  {name:"Pompeii", civ:"Roman", region:"Europe", era:"Iron Age/Classical", lat:40.7484, lng:14.4849, founded:-600, flourishStart:-100, flourishEnd:79, abandoned:79, summary:"A thriving Roman city frozen in time by the eruption of Mount Vesuvius in 79 AD.", why:"It offers an unparalleled snapshot of daily Roman life.", wiki:"Pompeii"},
+  {name:"Angkor Wat", civ:"Khmer Empire", region:"Asia", era:"Medieval", lat:13.4125, lng:103.8670, founded:1113, flourishStart:1113, flourishEnd:1431, abandoned:1600, summary:"The largest religious monument in the world, a Hindu-Buddhist temple complex and capital of the Khmer Empire.", why:"It represents the pinnacle of Khmer architecture and engineering.", wiki:"Angkor_Wat"},
+  {name:"Machu Picchu", civ:"Inca", region:"Americas", era:"Medieval", lat:-13.1631, lng:-72.5450, founded:1450, flourishStart:1450, flourishEnd:1532, abandoned:1572, summary:"A spectacular Inca citadel perched high in the Andes, rediscovered in 1911.", why:"It is the most iconic surviving example of Inca imperial architecture and planning.", wiki:"Machu_Picchu"},
+  {name:"Chichen Itza", civ:"Maya / Toltec", region:"Americas", era:"Medieval", lat:20.6843, lng:-88.5678, founded:600, flourishStart:900, flourishEnd:1200, abandoned:1500, summary:"A major Maya city famous for the step pyramid El Castillo and its astronomical alignments.", why:"It was one of the largest and most influential cities of the Maya world.", wiki:"Chichen_Itza"},
+  {name:"Tiwanaku", civ:"Tiwanaku", region:"Americas", era:"Medieval", lat:-16.5547, lng:-68.6734, founded:200, flourishStart:500, flourishEnd:1000, abandoned:1150, summary:"A powerful pre-Inca Andean state center with monumental stone gateways and platforms.", why:"It influenced Andean culture for centuries before the Inca rise.", wiki:"Tiwanaku"},
+  {name:"Great Zimbabwe", civ:"Shona", region:"Africa", era:"Medieval", lat:-20.2675, lng:30.9336, founded:1100, flourishStart:1200, flourishEnd:1450, abandoned:1550, summary:"The largest ancient stone structure south of the Sahara, capital of a prosperous trading kingdom.", why:"It proves the existence of complex African urban societies long before European contact.", wiki:"Great_Zimbabwe"},
+  {name:"Easter Island (Rapa Nui)", civ:"Rapa Nui", region:"Oceania", era:"Medieval", lat:-27.1127, lng:-109.3497, founded:1200, flourishStart:1400, flourishEnd:1600, abandoned:null, summary:"Remote Polynesian island famous for its nearly 1,000 monumental stone statues (moai).", why:"It is a dramatic example of island civilization and ecological challenge.", wiki:"Easter_Island"},
+  {name:"Mohenjo-daro", civ:"Indus Valley", region:"Asia", era:"Bronze Age", lat:27.3242, lng:68.1389, founded:-2600, flourishStart:-2500, flourishEnd:-1900, abandoned:-1700, summary:"One of the largest cities of the Indus Valley Civilization, with advanced urban planning and drainage.", why:"It demonstrates one of the earliest examples of planned cities and standardization.", wiki:"Mohenjo-daro"},
+  {name:"Knossos", civ:"Minoan", region:"Europe", era:"Bronze Age", lat:35.2980, lng:25.1631, founded:-2000, flourishStart:-1700, flourishEnd:-1450, abandoned:-1375, summary:"The largest Bronze Age palace in Crete, center of the Minoan civilization and associated with the myth of the Labyrinth.", why:"It reveals the sophistication of Europe's first advanced civilization.", wiki:"Knossos"},
+  {name:"Cahokia", civ:"Mississippian", region:"Americas", era:"Medieval", lat:38.6553, lng:-90.0625, founded:600, flourishStart:1050, flourishEnd:1350, abandoned:1400, summary:"The largest pre-Columbian city north of Mexico, featuring massive earthen mounds.", why:"It was the political and religious center of a vast Mississippian culture.", wiki:"Cahokia"},
+  {name:"Mesa Verde", civ:"Ancestral Puebloan", region:"Americas", era:"Medieval", lat:37.1853, lng:-108.4887, founded:600, flourishStart:1150, flourishEnd:1300, abandoned:1300, summary:"Cliff dwellings built into the alcoves of the Colorado Plateau by the Ancestral Puebloans.", why:"It preserves remarkable examples of prehistoric architecture in a dramatic landscape.", wiki:"Mesa_Verde_National_Park"},
+  {name:"Borobudur", civ:"Sailendra / Buddhist", region:"Asia", era:"Medieval", lat:-7.6079, lng:110.2038, founded:800, flourishStart:800, flourishEnd:1200, abandoned:1400, summary:"The world's largest Buddhist temple, a massive stepped pyramid covered in reliefs and stupas.", why:"It is a masterpiece of Buddhist art and architecture from the Sailendra dynasty.", wiki:"Borobudur"},
+  {name:"Lalibela", civ:"Ethiopian / Zagwe", region:"Africa", era:"Medieval", lat:12.0317, lng:39.0475, founded:1180, flourishStart:1180, flourishEnd:1250, abandoned:null, summary:"A complex of eleven rock-hewn churches carved directly out of the living rock in Ethiopia.", why:"It is one of the greatest achievements of Christian architecture in Africa.", wiki:"Lalibela"},
+  {name:"Palenque", civ:"Maya", region:"Americas", era:"Iron Age/Classical", lat:17.4839, lng:-92.0464, founded:100, flourishStart:600, flourishEnd:800, abandoned:900, summary:"A Classic Maya city renowned for its elegant architecture, sculpture, and hieroglyphic inscriptions.", why:"It produced some of the finest Maya art and the famous tomb of Pakal.", wiki:"Palenque"},
+  {name:"Carthage", civ:"Phoenician / Punic", region:"Africa", era:"Iron Age/Classical", lat:36.8529, lng:10.3235, founded:-814, flourishStart:-500, flourishEnd:-146, abandoned:-146, summary:"A powerful Phoenician colony that became Rome's greatest rival before its destruction in the Third Punic War.", why:"Its rivalry with Rome shaped the history of the Mediterranean.", wiki:"Carthage"},
+  // Additional sites to reach ~50
+  {name:"Ur", civ:"Sumerian", region:"Middle East", era:"Bronze Age", lat:30.9625, lng:46.1031, founded:-3800, flourishStart:-2600, flourishEnd:-2000, abandoned:-500, summary:"One of the earliest Sumerian city-states, famous for the Royal Tombs and the Ziggurat of Ur.", why:"It is a key site for understanding the origins of urban civilization.", wiki:"Ur"},
+  {name:"Persepolis", civ:"Achaemenid Persian", region:"Middle East", era:"Iron Age/Classical", lat:29.9350, lng:52.8915, founded:-518, flourishStart:-518, flourishEnd:-330, abandoned:-330, summary:"The ceremonial capital of the Achaemenid Empire, burned by Alexander the Great.", why:"Its monumental architecture and reliefs show the scale of the Persian Empire.", wiki:"Persepolis"},
+  {name:"Teotihuacan", civ:"Teotihuacan", region:"Americas", era:"Iron Age/Classical", lat:19.6925, lng:-98.8438, founded:-100, flourishStart:100, flourishEnd:550, abandoned:750, summary:"One of the largest cities in the pre-Columbian Americas, with the Pyramid of the Sun and Moon.", why:"It influenced Mesoamerican culture for centuries after its decline.", wiki:"Teotihuacan"},
+  {name:"Athens Acropolis", civ:"Classical Greek", region:"Europe", era:"Iron Age/Classical", lat:37.9715, lng:23.7267, founded:-1400, flourishStart:-480, flourishEnd:-400, abandoned:null, summary:"The sacred citadel of Athens, crowned by the Parthenon, symbol of classical Greek civilization.", why:"It represents the golden age of Athenian democracy, art, and philosophy.", wiki:"Acropolis_of_Athens"},
+  {name:"Rome (Forum)", civ:"Roman", region:"Europe", era:"Iron Age/Classical", lat:41.8925, lng:12.4853, founded:-753, flourishStart:-100, flourishEnd:400, abandoned:null, summary:"The heart of the Roman Republic and Empire, center of political, religious, and commercial life.", why:"From this city the Roman Empire governed the Mediterranean world.", wiki:"Roman_Forum"},
+  {name:"Luxor / Karnak", civ:"Ancient Egyptian", region:"Africa", era:"Bronze Age", lat:25.7188, lng:32.6573, founded:-2055, flourishStart:-1550, flourishEnd:-1070, abandoned:null, summary:"The great temple complexes of Thebes, the religious capital of New Kingdom Egypt.", why:"They are the largest religious buildings ever constructed.", wiki:"Karnak"},
+  {name:"Troy", civ:"Anatolian / Greek", region:"Middle East", era:"Bronze Age", lat:39.9575, lng:26.2389, founded:-3000, flourishStart:-1700, flourishEnd:-1180, abandoned:-500, summary:"Legendary city of the Trojan War, identified with the archaeological site of Hisarlik.", why:"It links myth and history through multiple layers of settlement.", wiki:"Troy"},
+  {name:"Mycenae", civ:"Mycenaean", region:"Europe", era:"Bronze Age", lat:37.7308, lng:22.7561, founded:-1600, flourishStart:-1400, flourishEnd:-1200, abandoned:-1100, summary:"Fortress citadel of the Mycenaean civilization, associated with Agamemnon and the Lion Gate.", why:"It was the dominant power in the Aegean during the Late Bronze Age.", wiki:"Mycenae"},
+  {name:"Hattusa", civ:"Hittite", region:"Middle East", era:"Bronze Age", lat:40.0203, lng:34.6153, founded:-1650, flourishStart:-1400, flourishEnd:-1200, abandoned:-1180, summary:"Capital of the Hittite Empire, with massive fortifications and the Yazılıkaya sanctuary.", why:"It was one of the great powers of the Late Bronze Age Near East.", wiki:"Hattusa"},
+  {name:"Jericho", civ:"Natufian / Canaanite", region:"Middle East", era:"Prehistoric", lat:31.8711, lng:35.4444, founded:-9600, flourishStart:-8000, flourishEnd:-4000, abandoned:null, summary:"One of the oldest continuously inhabited cities in the world, famous for its Neolithic tower and walls.", why:"It provides evidence of early settled life and fortification.", wiki:"Jericho"},
+  {name:"Çatalhöyük", civ:"Neolithic Anatolian", region:"Middle East", era:"Prehistoric", lat:37.6667, lng:32.8278, founded:-7500, flourishStart:-7000, flourishEnd:-6000, abandoned:-5700, summary:"A large Neolithic proto-city with densely packed mudbrick houses and remarkable wall paintings.", why:"It is one of the best-preserved examples of early urban living.", wiki:"Çatalhöyük"},
+  {name:"Newgrange", civ:"Neolithic Ireland", region:"Europe", era:"Prehistoric", lat:53.6947, lng:-6.4756, founded:-3200, flourishStart:-3200, flourishEnd:-2500, abandoned:-2000, summary:"A passage tomb aligned with the winter solstice sunrise, older than the pyramids.", why:"It demonstrates advanced astronomical knowledge in prehistoric Europe.", wiki:"Newgrange"},
+  {name:"Skara Brae", civ:"Neolithic Orkney", region:"Europe", era:"Prehistoric", lat:59.0489, lng:-3.3414, founded:-3180, flourishStart:-3100, flourishEnd:-2500, abandoned:-2500, summary:"A remarkably preserved Neolithic village of stone houses in the Orkney Islands.", why:"It offers a rare glimpse into everyday Neolithic life.", wiki:"Skara_Brae"},
+  {name:"Abu Simbel", civ:"New Kingdom Egypt", region:"Africa", era:"Bronze Age", lat:22.3369, lng:31.6256, founded:-1264, flourishStart:-1264, flourishEnd:-1200, abandoned:null, summary:"Two massive rock-cut temples built by Ramesses II, relocated in the 1960s to save them from flooding.", why:"They are masterpieces of Egyptian monumental art and diplomacy.", wiki:"Abu_Simbel"},
+  {name:"Valley of the Kings", civ:"New Kingdom Egypt", region:"Africa", era:"Bronze Age", lat:25.7402, lng:32.6014, founded:-1539, flourishStart:-1500, flourishEnd:-1070, abandoned:-1000, summary:"The royal necropolis of New Kingdom pharaohs, including the tomb of Tutankhamun.", why:"It preserves the richest collection of ancient Egyptian royal burials.", wiki:"Valley_of_the_Kings"},
+  {name:"Ephesus", civ:"Greek / Roman", region:"Middle East", era:"Iron Age/Classical", lat:37.9394, lng:27.3408, founded:-1000, flourishStart:-300, flourishEnd:400, abandoned:1400, summary:"One of the greatest cities of the ancient Mediterranean, home of the Temple of Artemis.", why:"It was a major center of trade, culture, and early Christianity.", wiki:"Ephesus"},
+  {name:"Delphi", civ:"Greek", region:"Europe", era:"Iron Age/Classical", lat:38.4824, lng:22.5010, founded:-1400, flourishStart:-600, flourishEnd:-300, abandoned:400, summary:"The most important oracle of the ancient Greek world, sacred to Apollo.", why:"It was the spiritual and political center of the Greek world.", wiki:"Delphi"},
+  {name:"Olympia", civ:"Greek", region:"Europe", era:"Iron Age/Classical", lat:37.6386, lng:21.6300, founded:-776, flourishStart:-500, flourishEnd:393, abandoned:426, summary:"Birthplace of the Olympic Games and sanctuary of Zeus.", why:"It is the origin of the modern Olympic movement.", wiki:"Olympia,_Greece"},
+  {name:"Alexandria", civ:"Hellenistic / Roman", region:"Africa", era:"Iron Age/Classical", lat:31.2001, lng:29.9187, founded:-331, flourishStart:-300, flourishEnd:300, abandoned:null, summary:"Founded by Alexander the Great, home of the Great Library and Lighthouse.", why:"It was the intellectual capital of the Hellenistic world.", wiki:"Alexandria"},
+  {name:"Palmyra", civ:"Roman / Palmyrene", region:"Middle East", era:"Iron Age/Classical", lat:34.5500, lng:38.2667, founded:-2000, flourishStart:100, flourishEnd:273, abandoned:1400, summary:"A wealthy caravan city in the Syrian desert, famous for its colonnaded streets and temples.", why:"It was a crossroads of Roman, Greek, and Persian cultures.", wiki:"Palmyra"},
+  {name:"Tikal", civ:"Maya", region:"Americas", era:"Iron Age/Classical", lat:17.2220, lng:-89.6237, founded:-600, flourishStart:200, flourishEnd:900, abandoned:1000, summary:"One of the largest and most powerful Maya cities, with towering pyramids rising above the jungle.", why:"It was a dominant political and cultural force in the Classic Maya world.", wiki:"Tikal"},
+  {name:"Monte Albán", civ:"Zapotec", region:"Americas", era:"Iron Age/Classical", lat:17.0437, lng:-96.7675, founded:-500, flourishStart:-200, flourishEnd:700, abandoned:800, summary:"The ancient capital of the Zapotec civilization, built on a leveled mountain top.", why:"It was the first true city in Mesoamerica.", wiki:"Monte_Albán"},
+  {name:"Chan Chan", civ:"Chimú", region:"Americas", era:"Medieval", lat:-8.1069, lng:-79.0747, founded:850, flourishStart:1100, flourishEnd:1470, abandoned:1470, summary:"The largest adobe city in the Americas, capital of the Chimú Kingdom.", why:"It represents the peak of Andean adobe architecture.", wiki:"Chan_Chan"},
+  {name:"Cuzco", civ:"Inca", region:"Americas", era:"Medieval", lat:-13.5319, lng:-71.9675, founded:1200, flourishStart:1400, flourishEnd:1533, abandoned:null, summary:"The imperial capital of the Inca Empire, laid out in the shape of a puma.", why:"It was the political and religious heart of the largest empire in pre-Columbian America.", wiki:"Cusco"},
+  {name:"Nan Madol", civ:"Saudeleur Dynasty", region:"Oceania", era:"Medieval", lat:6.8444, lng:158.3356, founded:1200, flourishStart:1200, flourishEnd:1500, abandoned:1600, summary:"A megalithic city built on artificial islets in the lagoon of Pohnpei, Micronesia.", why:"It is the only ancient city built on a coral reef.", wiki:"Nan_Madol"},
+  {name:"Aksum", civ:"Aksumite", region:"Africa", era:"Iron Age/Classical", lat:14.1319, lng:38.7169, founded:100, flourishStart:300, flourishEnd:700, abandoned:900, summary:"Capital of the Aksumite Empire, famous for its towering stone stelae and early Christian conversion.", why:"It was one of the great powers of the ancient world and a center of early Christianity.", wiki:"Axum"},
+  {name:"Meroë", civ:"Kushite", region:"Africa", era:"Iron Age/Classical", lat:16.9381, lng:33.7269, founded:-800, flourishStart:-300, flourishEnd:300, abandoned:350, summary:"Capital of the Kingdom of Kush, known for its pyramids and ironworking.", why:"It was a major African civilization that rivaled Egypt and Rome.", wiki:"Meroë"},
+  {name:"Bagan", civ:"Pagan Kingdom", region:"Asia", era:"Medieval", lat:21.1722, lng:94.8603, founded:849, flourishStart:1044, flourishEnd:1287, abandoned:1300, summary:"A plain covered with thousands of Buddhist temples and pagodas in Myanmar.", why:"It is one of the greatest concentrations of Buddhist architecture in the world.", wiki:"Bagan"},
+  {name:"Xi'an (Terracotta Army)", civ:"Qin Dynasty", region:"Asia", era:"Iron Age/Classical", lat:34.3844, lng:109.2731, founded:-210, flourishStart:-210, flourishEnd:-206, abandoned:-206, summary:"The vast underground army of life-sized terracotta soldiers buried with China's first emperor.", why:"It is one of the greatest archaeological discoveries of the 20th century.", wiki:"Terracotta_Army"},
+  {name:"Anyang (Yinxu)", civ:"Shang Dynasty", region:"Asia", era:"Bronze Age", lat:36.1231, lng:114.3144, founded:-1300, flourishStart:-1300, flourishEnd:-1046, abandoned:-1046, summary:"The last capital of the Shang Dynasty, source of the earliest Chinese writing (oracle bones).", why:"It provides the earliest continuous written history of China.", wiki:"Yinxu"},
+  {name:"Sigiriya", civ:"Sinhalese", region:"Asia", era:"Medieval", lat:7.9570, lng:80.7603, founded:477, flourishStart:477, flourishEnd:495, abandoned:500, summary:"A massive rock fortress and palace built by King Kashyapa in Sri Lanka.", why:"It is an extraordinary example of ancient urban planning and engineering.", wiki:"Sigiriya"},
+  {name:"Hampi", civ:"Vijayanagara", region:"Asia", era:"Medieval", lat:15.3350, lng:76.4600, founded:1336, flourishStart:1500, flourishEnd:1565, abandoned:1565, summary:"The ruined capital of the Vijayanagara Empire, with spectacular temples and bazaars.", why:"It was one of the richest and largest cities in the world in the 16th century.", wiki:"Hampi"},
+  {name:"Poverty Point", civ:"Poverty Point Culture", region:"Americas", era:"Prehistoric", lat:32.6367, lng:-91.4083, founded:-1700, flourishStart:-1600, flourishEnd:-1100, abandoned:-700, summary:"A vast earthwork complex in Louisiana, one of the largest hunter-gatherer settlements in the world.", why:"It shows complex society without agriculture in North America.", wiki:"Poverty_Point"},
+  {name:"Chaco Canyon", civ:"Ancestral Puebloan", region:"Americas", era:"Medieval", lat:36.0600, lng:-107.9600, founded:850, flourishStart:900, flourishEnd:1150, abandoned:1200, summary:"A major center of Ancestral Puebloan culture with great houses and astronomical alignments.", why:"It was the ceremonial and economic hub of a vast regional system.", wiki:"Chaco_Culture_National_Historical_Park"},
+  {name:"Nazca Lines", civ:"Nazca", region:"Americas", era:"Iron Age/Classical", lat:-14.7390, lng:-75.1300, founded:-500, flourishStart:-200, flourishEnd:500, abandoned:700, summary:"Massive geoglyphs etched into the desert floor, including animals and geometric shapes.", why:"They remain one of the great mysteries of ancient Andean culture.", wiki:"Nazca_Lines"},
+  {name:"Moche (Huacas)", civ:"Moche", region:"Americas", era:"Iron Age/Classical", lat:-8.1111, lng:-78.9944, founded:100, flourishStart:200, flourishEnd:700, abandoned:800, summary:"Capital region of the Moche culture, famous for the Huaca del Sol and Huaca de la Luna.", why:"It produced some of the finest pottery and metalwork in the ancient Andes.", wiki:"Moche_culture"},
+  {name:"Baalbek", civ:"Roman", region:"Middle East", era:"Iron Age/Classical", lat:34.0069, lng:36.2039, founded:-3000, flourishStart:100, flourishEnd:400, abandoned:null, summary:"Site of the largest Roman temples ever built, including the Temple of Jupiter with enormous stones.", why:"Its megalithic platform and temples are engineering marvels.", wiki:"Baalbek"},
+  {name:"Leptis Magna", civ:"Roman", region:"Africa", era:"Iron Age/Classical", lat:32.6392, lng:14.2906, founded:-600, flourishStart:100, flourishEnd:300, abandoned:700, summary:"One of the best-preserved Roman cities in Africa, birthplace of Emperor Septimius Severus.", why:"It shows the wealth and sophistication of Roman North Africa.", wiki:"Leptis_Magna"},
+  {name:"Timgad", civ:"Roman", region:"Africa", era:"Iron Age/Classical", lat:35.4847, lng:6.4686, founded:100, flourishStart:100, flourishEnd:400, abandoned:700, summary:"A perfectly planned Roman colonial city in Algeria, with a grid layout and triumphal arch.", why:"It is a textbook example of Roman urban planning.", wiki:"Timgad"},
+  {name:"Hadrian's Wall", civ:"Roman", region:"Europe", era:"Iron Age/Classical", lat:55.0244, lng:-2.2925, founded:122, flourishStart:122, flourishEnd:410, abandoned:410, summary:"The northern frontier of the Roman Empire in Britain, stretching 73 miles.", why:"It is the largest Roman archaeological feature in Britain.", wiki:"Hadrian's_Wall"},
+  {name:"Colosseum", civ:"Roman", region:"Europe", era:"Iron Age/Classical", lat:41.8902, lng:12.4922, founded:70, flourishStart:80, flourishEnd:400, abandoned:null, summary:"The largest amphitheater ever built, used for gladiatorial contests and public spectacles.", why:"It is the iconic symbol of Imperial Rome.", wiki:"Colosseum"}
+];
+
+
+const photoCache = {};
+const MIN_YEAR = -10000, MAX_YEAR = 1600;
+const COMPRESS_END = -3500; // first 15% of slider
+const COMPRESS_PCT = 0.15;
+
+function yearToSlider(year) {
+  if (year <= COMPRESS_END) {
+    const t = (year - MIN_YEAR) / (COMPRESS_END - MIN_YEAR);
+    return Math.round(t * COMPRESS_PCT * 1000);
+  }
+  const t = (year - COMPRESS_END) / (MAX_YEAR - COMPRESS_END);
+  return Math.round((COMPRESS_PCT + t * (1 - COMPRESS_PCT)) * 1000);
+}
+function sliderToYear(val) {
+  const pct = val / 1000;
+  if (pct <= COMPRESS_PCT) {
+    const t = pct / COMPRESS_PCT;
+    return Math.round(MIN_YEAR + t * (COMPRESS_END - MIN_YEAR));
+  }
+  const t = (pct - COMPRESS_PCT) / (1 - COMPRESS_PCT);
+  return Math.round(COMPRESS_END + t * (MAX_YEAR - COMPRESS_END));
+}
+function formatYear(y) {
+  if (y < 0) return Math.abs(y) + " BC";
+  if (y === 0) return "1 BC / 1 AD";
+  return y + " AD";
+}
+
+let map, markers = [], labels = [], currentYear = -500, playing = false, playInterval, speed = 1;
+const regions = ["Africa", "Europe", "Middle East", "Asia", "Americas", "Oceania"];
+const eraNames = ["Prehistoric", "Bronze Age", "Iron Age/Classical", "Medieval"];
+
+const eras = [
+  {year: -8000, label: "Neolithic"},
+  {year: -3000, label: "Bronze Age"},
+  {year: -1200, label: "Iron Age"},
+  {year: -500, label: "Classical"},
+  {year: 1, label: "Roman"},
+  {year: 500, label: "Early Medieval"},
+  {year: 1000, label: "High Medieval"},
+  {year: 1400, label: "Exploration"}
+];
+
+async function fetchPhoto(wiki) {
+  if (photoCache[wiki]) return photoCache[wiki];
+  try {
+    const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wiki)}`);
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    const url = data.originalimage?.source || data.thumbnail?.source;
+    photoCache[wiki] = url || null;
+    return photoCache[wiki];
+  } catch {
+    photoCache[wiki] = null;
+    return null;
+  }
+}
+
+function initMap() {
+  map = L.map('map', { zoomControl: false, attributionControl: true }).setView([25, 15], 2);
+  L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    attribution: 'Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap (CC-BY-SA)',
+    subdomains: ['a', 'b', 'c'],
+    maxZoom: 15
+  }).addTo(map);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  sites.forEach((site, i) => {
+    const icon = L.divIcon({
+      className: 'pin-wrap',
+      html: `<div class="pin" id="pin-${i}"></div>`,
+      iconSize: [14, 14],
+      iconAnchor: [7, 7]
+    });
+    const marker = L.marker([site.lat, site.lng], { icon }).addTo(map);
+    marker.on('click', () => showDetail(site));
+    const label = L.tooltip({
+      permanent: true, direction: 'right', offset: [8, 0],
+      className: 'site-label', opacity: 0.95
+    }).setContent(site.name);
+    marker.bindTooltip(label);
+    markers.push(marker);
+    labels.push(label);
+  });
+
+  map.on('zoomend', updateLabelVisibility);
+  updateLabelVisibility();
+}
+
+function updateLabelVisibility() {
+  const z = map.getZoom();
+  markers.forEach((m, i) => {
+    if (z >= 4 && !markers[i].getElement()?.querySelector('.pin.hidden')) {
+      m.openTooltip();
+    } else {
+      m.closeTooltip();
+    }
+  });
+}
+
+function updateMarkers() {
+  let flourishing = 0, active = 0, ruins = 0;
+  sites.forEach((site, i) => {
+    const pin = document.getElementById(`pin-${i}`);
+    if (!pin) return;
+    pin.className = 'pin';
+    if (currentYear < site.founded) {
+      pin.classList.add('hidden');
+      markers[i].setOpacity(0);
+      return;
+    }
+    markers[i].setOpacity(1);
+    if (site.abandoned !== null && currentYear > site.abandoned) {
+      pin.classList.add('ruins');
+      ruins++;
+    } else if (currentYear >= site.flourishStart && currentYear <= site.flourishEnd) {
+      pin.classList.add('flourish');
+      flourishing++;
+      active++;
+    } else {
+      active++;
+    }
+  });
+  document.getElementById('counter').textContent =
+    `${flourishing} flourishing · ${active - flourishing} active · ${ruins} ruins in ${formatYear(currentYear)}`;
+  updateEraHighlights();
+  updateLabelVisibility();
+}
+
+function updateEraHighlights() {
+  document.querySelectorAll('.era-label').forEach(el => {
+    const y = parseInt(el.dataset.year);
+    el.classList.toggle('highlight', Math.abs(y - currentYear) < 200);
+  });
+}
+
+async function showDetail(site) {
+  const content = document.getElementById('detail-content');
+  const founded = formatYear(site.founded);
+  const abandoned = site.abandoned ? formatYear(site.abandoned) : "still inhabited / not fully abandoned";
+  const photo = await fetchPhoto(site.wiki);
+  const imgHtml = photo
+    ? `<img src="${photo}" alt="${site.name}" onerror="this.outerHTML='<div class=placeholder>No image available</div>'">`
+    : `<div class="placeholder">No image available</div>`;
+  content.innerHTML = `
+    ${imgHtml}
+    <h2>${site.name}</h2>
+    <div class="meta">${site.civ} · ${site.region} · ${site.era}</div>
+    <div class="meta">c. ${founded} – ${abandoned}</div>
+    <p>${site.summary}</p>
+    <p class="why">Why it matters: ${site.why}</p>
+    <div class="links">
+      <a href="https://en.wikipedia.org/wiki/${site.wiki}" target="_blank">Wikipedia</a>
+      <a href="https://grokipedia.com/page/${site.wiki}" target="_blank">Grokipedia</a>
+    </div>
+  `;
+  const detail = document.getElementById('detail');
+  detail.classList.remove('expanded');
+  detail.classList.add('peek');
+}
+
+function renderFilters() {
+  const rDiv = document.getElementById('region-filters');
+  const eDiv = document.getElementById('era-filters');
+  regions.forEach(r => {
+    const chip = document.createElement('button');
+    chip.className = 'chip active';
+    chip.textContent = r;
+    chip.onclick = () => { chip.classList.toggle('active'); filterList(); };
+    rDiv.appendChild(chip);
+  });
+  eraNames.forEach(e => {
+    const chip = document.createElement('button');
+    chip.className = 'chip active';
+    chip.textContent = e;
+    chip.onclick = () => { chip.classList.toggle('active'); filterList(); };
+    eDiv.appendChild(chip);
+  });
+}
+
+function normalize(str) {
+  return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function filterList() {
+  const q = normalize(document.getElementById('search').value);
+  const activeRegions = [...document.querySelectorAll('#region-filters .chip.active')].map(c => c.textContent);
+  const activeEras = [...document.querySelectorAll('#era-filters .chip.active')].map(c => c.textContent);
+  const list = document.getElementById('site-list');
+  list.innerHTML = '';
+  let count = 0;
+  sites.forEach(site => {
+    if (q && !normalize(site.name).includes(q)) return;
+    if (!activeRegions.includes(site.region)) return;
+    if (!activeEras.includes(site.era)) return;
+    const li = document.createElement('li');
+    li.innerHTML = `${site.name}<br><span class="era">${site.region} · ${site.era}</span>`;
+    li.onclick = () => {
+      map.setView([site.lat, site.lng], 6);
+      showDetail(site);
+      if (window.innerWidth <= 768) document.getElementById('sidebar').classList.remove('open');
+    };
+    list.appendChild(li);
+    count++;
+  });
+  if (count === 0) {
+    const empty = document.createElement('li');
+    empty.textContent = 'No sites match.';
+    empty.style.color = 'var(--muted)';
+    empty.style.fontStyle = 'italic';
+    list.appendChild(empty);
+  }
+  const header = document.getElementById('sidebar-header');
+  if (header) header.textContent = `ANCIENT SITES ATLAS · ${sites.length} sites`;
+}
+
+function initTimeline() {
+  const slider = document.getElementById('year-slider');
+  const yearDisp = document.getElementById('year-display');
+  slider.oninput = () => {
+    currentYear = sliderToYear(parseInt(slider.value));
+    if (currentYear === 0) currentYear = 1;
+    yearDisp.textContent = formatYear(currentYear);
+    updateMarkers();
+  };
+  // init to ~500 BC
+  slider.value = yearToSlider(-500);
+  currentYear = -500;
+  yearDisp.textContent = formatYear(currentYear);
+
+  document.getElementById('play-btn').onclick = togglePlay;
+  document.getElementById('speed-btn').onclick = () => {
+    speed = speed === 1 ? 2 : speed === 2 ? 4 : 1;
+    document.getElementById('speed-btn').textContent = speed + '×';
+  };
+
+  // Ticks every 500 years — only key labels on mobile
+  const ticks = document.getElementById('ticks');
+  const keyYears = new Set([-10000, 0, 1600]);
+  for (let y = -10000; y <= 1600; y += 500) {
+    const pos = yearToSlider(y) / 10;
+    const t = document.createElement('div');
+    t.className = 'tick' + (keyYears.has(y) ? '' : ' mobile-hide');
+    t.style.left = pos + '%';
+    t.textContent = y < 0 ? Math.abs(y)/1000 + 'k' : y;
+    ticks.appendChild(t);
+  }
+
+  const erasDiv = document.getElementById('eras');
+  eras.forEach((e, idx) => {
+    const span = document.createElement('span');
+    span.className = 'era-label' + (idx % 2 === 1 ? ' mobile-hide' : '');
+    span.textContent = e.label;
+    span.dataset.year = e.year;
+    const pct = yearToSlider(e.year) / 10;
+    span.style.left = pct + '%';
+    erasDiv.appendChild(span);
+  });
+}
+
+function togglePlay() {
+  playing = !playing;
+  document.getElementById('play-btn').textContent = playing ? '❚❚ PAUSE' : '▶ PLAY';
+  if (playing) {
+    playInterval = setInterval(() => {
+      currentYear += Math.round(20 * speed);
+      if (currentYear > MAX_YEAR) currentYear = MIN_YEAR;
+      if (currentYear === 0) currentYear = 10;
+      document.getElementById('year-slider').value = yearToSlider(currentYear);
+      document.getElementById('year-display').textContent = formatYear(currentYear);
+      updateMarkers();
+    }, 120);
+  } else {
+    clearInterval(playInterval);
+  }
+}
+
+function initUI() {
+  document.getElementById('hamburger').onclick = () => {
+    document.getElementById('sidebar').classList.toggle('open');
+  };
+  document.getElementById('search').oninput = filterList;
+  document.getElementById('sheet-handle').onclick = () => {
+    const d = document.getElementById('detail');
+    d.classList.toggle('expanded');
+    if (!d.classList.contains('peek')) d.classList.add('peek');
+  };
+  map.on('click', () => {
+    document.getElementById('detail').classList.remove('peek', 'expanded');
+  });
+}
+
+window.onload = () => {
+  initMap();
+  renderFilters();
+  filterList();
+  initTimeline();
+  initUI();
+  updateMarkers();
+};
+</script>
+</body>
+</html>
